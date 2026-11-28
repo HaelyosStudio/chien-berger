@@ -247,6 +247,12 @@ func _construire_niveau() -> void:
 	moutons = []
 	_grille.clear()
 	_infos.clear()
+	# champ qui écarte les moutons des clôtures (évite qu'ils restent coincés dans les coins)
+	if c.has("repousse"):
+		_infos.repousse = c.repousse
+		_infos.r_cols = c.grille_cols
+		_infos.r_case = c.grille_case
+		_infos.r_origine = CHAMP.position
 	var index_dore: int = rng.randi() % c.positions.size() if niveau >= 2 else -1
 	# Rôles : un bélier (dès le niveau 3) et des agneaux collés à leur maman (dès le niveau 2)
 	var libres: Array[int] = []

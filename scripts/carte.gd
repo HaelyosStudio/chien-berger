@@ -273,6 +273,7 @@ func _essayer(n: int, rng: RandomNumberGenerator, simple: bool) -> Dictionary:
 	c.grille_dist = _dist.duplicate()
 	c.grille_cols = _cols
 	c.grille_case = CASE
+	c.repousse = _champ_repousse(c)
 
 	c.nom = _nom(rng, c)
 	return c
@@ -548,3 +549,74 @@ func _nom(rng: RandomNumberGenerator, c: Dictionary) -> String:
 	if not c.etangs.is_empty() and rng.randf() < 0.4:
 		return "%s %s" % [LIEUX[rng.randi() % LIEUX.size()], ["de l'Étang", "des Grenouilles", "aux Roseaux"][rng.randi() % 3]]
 	return "%s %s" % [LIEUX[rng.randi() % LIEUX.size()], NOMS[rng.randi() % NOMS.size()]]
+
+
+## Champ de répulsion des murs : pour chaque case, une flèche qui éloigne des clôtures et obstacles.
+## Calcul : distance de chaque case au mur le plus proche (négative dans la bande collée aux murs),
+## puis la pente de cette distance donne la direction « vers le large » (en diagonale dans les coins).
+## Les moutons s'en servent pour ne pas rester coincés contre une clôture où le chien ne peut plus
+## passer derrière eux. Rien ne repousse autour de l'entrée de l'enclos (ils doivent pouvoir y entrer).
+func _champ_repousse(c: Dictionary) -> PackedVector2Array:
+	const PORTEE := 5.0                   # en cases (80 px au-delà de la zone bloquée)
+	var n := _bloque.size()
+	var vers_mur := _distance_chanfrein(func(k: int) -> bool: return _bloque[k] == 1)
+	var vers_libre := _distance_chanfrein(func(k: int) -> bool: return _bloque[k] == 0)
+	var signe := PackedFloat32Array()
+	signe.resize(n)
+	for k in n:
+		signe[k] = vers_mur[k] - vers_libre[k]
+	var pa: Vector2 = c.porte[0]
+	var pb: Vector2 = c.porte[1]
+	var champ := PackedVector2Array()
+	champ.resize(n)
+	for k in n:
+		var force := 1.6 if _bloque[k] == 1 else clampf(1.0 - vers_mur[k] / PORTEE, 0.0, 1.0) * 1.3
+		if force <= 0.0:
+			continue
+		var p := _centre_case(k)
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, pa, pb)) < 75.0:
+			continue
+		var i := k % _cols
+		var j := k / _cols
+		var pente := Vector2(_signe_case(signe, i + 1, j) - _signe_case(signe, i - 1, j),
+			_signe_case(signe, i, j + 1) - _signe_case(signe, i, j - 1))
+		if pente.length() > 0.01:
+			champ[k] = pente.normalized() * force
+	return champ
+
+
+## Distance signée d'une case (hors de la grille = clôture du pré).
+func _signe_case(signe: PackedFloat32Array, i: int, j: int) -> float:
+	if i < 0 or j < 0 or i >= _cols or j >= _lignes:      # au-delà : la clôture, encore plus « dedans »
+		return signe[clampi(j, 0, _lignes - 1) * _cols + clampi(i, 0, _cols - 1)] - 1.0
+	return signe[j * _cols + i]
+
+
+## Distance (en cases, diagonales comprises) de chaque case à la plus proche case « source ».
+func _distance_chanfrein(source: Callable) -> PackedFloat32Array:
+	var d := PackedFloat32Array()
+	d.resize(_bloque.size())
+	for k in d.size():
+		d[k] = 0.0 if source.call(k) else 999.0
+	var r2 := 1.4142
+	for j in _lignes:            # passe avant
+		for i in _cols:
+			var k := j * _cols + i
+			var v := d[k]
+			if i > 0: v = minf(v, d[k - 1] + 1.0)
+			if j > 0:
+				v = minf(v, d[k - _cols] + 1.0)
+				if i > 0: v = minf(v, d[k - _cols - 1] + r2)
+				if i < _cols - 1: v = minf(v, d[k - _cols + 1] + r2)
+			d[k] = v
+	for j in range(_lignes - 1, -1, -1):     # passe arrière
+		for i in range(_cols - 1, -1, -1):
+			var k := j * _cols + i
+			var v := d[k]
+			if i < _cols - 1: v = minf(v, d[k + 1] + 1.0)
+			if j < _lignes - 1:
+				v = minf(v, d[k + _cols] + 1.0)
+				if i < _cols - 1: v = minf(v, d[k + _cols + 1] + r2)
+				if i > 0: v = minf(v, d[k + _cols - 1] + r2)
+			d[k] = v
+	return d

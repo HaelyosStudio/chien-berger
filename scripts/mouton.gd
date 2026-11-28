@@ -19,6 +19,7 @@ const VOISINS_MAX := 16
 const VITESSE_MAX := 265.0
 const FORCE_GREGAIRE := 55.0     # attirance vers l'ensemble du troupeau (instinct grégaire)
 const FORCE_SUIVRE_ENCLOS := 120.0  # envie de rejoindre ceux déjà rentrés
+const FORCE_MUR := 260.0         # s'écarter des clôtures et sortir des coins
 
 var chien: RigidBody2D
 var grille: Dictionary = {}      # Vector2i -> moutons de la case (remplie par main.gd)
@@ -109,6 +110,7 @@ func _physics_process(delta: float) -> void:
 	var pos := global_position
 	var force := Vector2.ZERO
 	_panique = maxf(0.0, _panique - delta * 0.7)
+	var mur := _mur_proche(pos)
 
 	# 1. Peur du chien : on s'éloigne, d'autant plus vite qu'il est près (et qu'il court)
 	var peur_directe := _panique
@@ -132,7 +134,7 @@ func _physics_process(delta: float) -> void:
 			if chien.linear_velocity.length() > 160.0:
 				p *= 1.35
 			peur_directe = maxf(peur_directe, minf(p, 1.0))
-			force += ecart / dist * FORCE_PEUR * p
+			force += _glisser(ecart / dist * FORCE_PEUR * p, mur)
 
 	# 1 bis. Peur du loup : bien plus forte que celle du chien
 	if infos.get("loup_actif", false):
@@ -141,7 +143,7 @@ func _physics_process(delta: float) -> void:
 		if dl < 260.0 and dl > 0.1:
 			var pl := 1.0 - dl / 260.0
 			peur_directe = maxf(peur_directe, minf(pl * 1.4, 1.0))
-			force += ecart_l / dl * FORCE_PEUR * 1.3 * pl
+			force += _glisser(ecart_l / dl * FORCE_PEUR * 1.3 * pl, mur)
 
 	# 2. Troupeau : se rapprocher, suivre les autres, sans se coller ; la peur est contagieuse.
 	_chercher_voisins(pos)
@@ -151,6 +153,7 @@ func _physics_process(delta: float) -> void:
 		force += ((_centre_voisins - pos) / 80.0).limit_length(1.0) * FORCE_TROUPEAU * envie
 		force += (_vitesse_voisins - linear_velocity) * FORCE_SUIVRE * (0.15 + peur * 1.2)
 	force += _ecartement * FORCE_ECART
+	force += mur * FORCE_MUR * (0.5 + peur)
 
 	# 2 bis. Instinct grégaire : tout le troupeau s'attire (les égarés reviennent vers la masse),
 	#        et près de l'entrée, on suit ceux qui sont déjà dans l'enclos.
@@ -205,6 +208,33 @@ func _physics_process(delta: float) -> void:
 		force += fond * 70.0 * calme + (enclos.get_center() - pos).limit_length(1.0) * 30.0
 
 	constant_force = force * mass
+
+
+## Flèche qui éloigne des clôtures et obstacles proches (champ calculé une fois par niveau).
+func _mur_proche(pos: Vector2) -> Vector2:
+	if dans_enclos or not infos.has("repousse"):
+		return Vector2.ZERO
+	var champ: PackedVector2Array = infos.repousse
+	var cols: int = infos.r_cols
+	var o: Vector2 = (pos - infos.r_origine) / float(infos.r_case)
+	var i := int(o.x)
+	var j := int(o.y)
+	if i < 0 or j < 0 or i >= cols:
+		return Vector2.ZERO
+	var k := j * cols + i
+	return champ[k] if k < champ.size() else Vector2.ZERO
+
+
+## Retire d'une force de fuite la partie qui pousse dans le mur : le mouton longe la clôture
+## (et finit par sortir du coin) au lieu de s'y écraser.
+func _glisser(fuite: Vector2, mur: Vector2) -> Vector2:
+	if mur == Vector2.ZERO:
+		return fuite
+	var n := mur.normalized()
+	var vers_mur := fuite.dot(n)
+	if vers_mur < 0.0:
+		fuite -= n * vers_mur * minf(mur.length(), 1.0) * 0.9
+	return fuite
 
 
 func _chercher_voisins(pos: Vector2) -> void:
